@@ -32,6 +32,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.gui.ios.feature_icons import FEATURE_ICONS
+from src.gui.theme import ColorThemeManager, theme_icon, theme_pixmap
+
 from .controls import (
     GlassPanel,
     LiquidBrand,
@@ -39,8 +42,6 @@ from .controls import (
     paint_dock_glass,
 )
 from .placement import panel_rect, reveal_panel
-from src.gui.ios.feature_icons import FEATURE_ICONS
-from src.gui.theme import ColorThemeManager, theme_icon, theme_pixmap
 
 ENTRIES = {
     'tweaks': ('Tweaks', 'toggles', 1),
@@ -57,6 +58,11 @@ ENTRIES = {
 DEFAULT = ['tweaks','daemons','status','presets']
 MAX_DOCK_ITEMS = 5
 MIME='application/x-goldennugget-dock'
+# The gear is the one shortcut to the whole settings page, so it sits larger
+# than the dock's feature icons and is painted as a solid accent pill instead
+# of the dock's translucent glass.
+SETTINGS_ICON_PX = 28
+SETTINGS_MIN_EXTENT = 50
 
 
 class DockDropSurface(QWidget):
@@ -157,7 +163,10 @@ class LiquidDock(GlassPanel):
         self.more.clicked.connect(self.open_more)
         self.settings_button=self.make_button('Settings',parent=self)
         self.settings_button.setProperty('dockReveal',0.0)
-        self.settings_button.setIcon(theme_icon(':/icon/gear.svg','#dce0e8'))
+        self.settings_button.setProperty('accentFill',True)
+        self.settings_button.setProperty('dockCollapsedWidth',SETTINGS_MIN_EXTENT)
+        self.settings_button.setIconSize(QSize(SETTINGS_ICON_PX,SETTINGS_ICON_PX))
+        self.settings_button.setIcon(self.settings_icon())
         self.settings_button.setAccessibleName('Settings')
         self.settings_button.clicked.connect(lambda:self.navigate(4))
         self._utility_motions={}
@@ -232,6 +241,11 @@ class LiquidDock(GlassPanel):
         return theme_icon(FEATURE_ICONS.get(name,':/icon/'+icon+'.svg'),
                           colors.text_primary)
 
+    def settings_icon(self):
+        colors=ColorThemeManager.instance().colors
+        return QIcon(theme_pixmap(':/icon/gear.svg',colors.text_inverse,
+                                  SETTINGS_ICON_PX,self.devicePixelRatioF()))
+
     def menu_icon(self,resource_path,color='#dce0e8'):
         reference=theme_pixmap(':/icon/globe.svg','#dce0e8',104)
         source=theme_pixmap(resource_path,color,104)
@@ -268,6 +282,7 @@ class LiquidDock(GlassPanel):
     def retheme(self):
         for key,button in self.buttons.items():
             button.setIcon(self.entry_icon(key))
+        self.settings_button.setIcon(self.settings_icon())
         self._layout_key=None
         self.position()
         self.update()
@@ -299,7 +314,10 @@ class LiquidDock(GlassPanel):
                 continue
             if vertical:
                 extent=40
-            elif button in (self.more,self.settings_button):
+            elif button is self.settings_button:
+                extra=max(56,button.fontMetrics().horizontalAdvance(button.text())+14)
+                extent=round(SETTINGS_MIN_EXTENT+extra*float(button.property('dockReveal')))
+            elif button is self.more:
                 extra=max(56,button.fontMetrics().horizontalAdvance(button.text())+14)
                 extent=round(38+extra*float(button.property('dockReveal')))
             else:

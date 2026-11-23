@@ -89,6 +89,7 @@ class LiquidExperience(QObject):
         # Was set by the removed App Settings drawer; the Settings page owns
         # the switch now, but the property must exist before any animation.
         QApplication.instance().setProperty("liquid_reduce_motion",window.settings.value("liquid/reduce_motion",False,type=bool))
+        QApplication.instance().setProperty("liquid_simple_glass",window.settings.value("liquid/simple_glass",False,type=bool))
         self.home=window.ios_home
         self.last_device=''
         self.update_shown=False

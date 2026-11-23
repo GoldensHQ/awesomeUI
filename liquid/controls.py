@@ -1,4 +1,5 @@
 import math
+from collections import OrderedDict
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -39,6 +40,181 @@ from src.gui.theme import ColorThemeManager
 from .motion import animate
 
 
+# Card highlight tint ------------------------------------------------------
+#
+# The specular glow keeps the accent's hue but not its raw brightness: light
+# presets (yellow, orange, teal) otherwise wash the dark glass cards out while
+# blue reads as a subtle glow at the same alpha. Rec. 709 luma is capped at the
+# weight of the shipped blue accent; darker custom accents are left as-is.
+_HIGHLIGHT_LUMA_WEIGHTS = (0.2126, 0.7152, 0.0722)
+_HIGHLIGHT_MAX_LUMA = 110
+
+
+def _highlight_tint(color):
+    """Return *color* dimmed to the card highlight's target brightness."""
+    tint = QColor(color)
+    channels = (tint.red(), tint.green(), tint.blue())
+    luma = sum(weight * channel
+               for weight, channel in zip(_HIGHLIGHT_LUMA_WEIGHTS, channels))
+    if luma > _HIGHLIGHT_MAX_LUMA:
+        factor = _HIGHLIGHT_MAX_LUMA / luma
+        # Floor, not round: rounding each channel can push the weighted luma
+        # back above the target for mid-bright presets.
+        r, g, b = (math.floor(channel * factor) for channel in channels)
+        tint.setRgb(r, g, b)
+    return tint
+
+
+def _simple_glass():
+    """Whether card highlights stay static instead of following the pointer."""
+    app = QApplication.instance()
+    return bool(app and app.property('liquid_simple_glass'))
+
+
+# Pre-rendered glass art ---------------------------------------------------
+#
+# The glass surfaces (dock, cards, panels) paint the same tint/sheen/rim on
+# every repaint. Building those gradients is pure CPU work with no state, so
+# it is rendered once into an offscreen pixmap per shape/palette/DPR and the
+# paint events just blit it. Hover glows, reflections and labels stay live.
+_GLASS_CACHE = OrderedDict()  # key -> (QPixmap, byte cost)
+_GLASS_CACHE_LIMIT = 96
+_GLASS_CACHE_BUDGET = 24 * 1024 * 1024
+_GLASS_CACHE_BYTES = 0
+# The 1px rim stroke is antialiased outside the path bounds. Render with room
+# for it, and pick an integer draw origin so a .5-offset path keeps its crisp
+# edge instead of being snapped by the pixmap blit.
+_GLASS_PAD = 3.0
+
+
+def clear_glass_cache():
+    """Drop every pre-rendered glass surface (tests, palette reloads)."""
+    global _GLASS_CACHE_BYTES
+    _GLASS_CACHE.clear()
+    _GLASS_CACHE_BYTES = 0
+
+
+def _glass_key(extra, dpr):
+    manager = ColorThemeManager.instance()
+    colors = manager.colors
+    palette = tuple(getattr(colors, name) for name in colors.__dataclass_fields__)
+    return (extra, round(float(dpr), 3), manager.revision, palette)
+
+
+def _cached_glass(key, width, height, dpr, draw):
+    """Return the cached pixmap for *key*, rendering it on a first hit.
+
+    ``draw`` receives a QPainter already translated by ``_GLASS_PAD`` from the
+    pixmap corner. The pixmap carries the DPR, so the art stays sharp on
+    retina screens without any extra scaling in the paint callbacks.
+    """
+    global _GLASS_CACHE_BYTES
+    full_key = _glass_key(key, dpr)
+    entry = _GLASS_CACHE.get(full_key)
+    if entry is not None:
+        _GLASS_CACHE.move_to_end(full_key)
+        return entry[0]
+
+    pixel_w = max(1, math.ceil(width * dpr))
+    pixel_h = max(1, math.ceil(height * dpr))
+    pixmap = QPixmap(pixel_w, pixel_h)
+    pixmap.setDevicePixelRatio(dpr)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    # QPainter already works in logical coordinates on a DPR-aware pixmap,
+    # exactly like a QWidget paint event - never scale by DPR again here.
+    painter.translate(_GLASS_PAD, _GLASS_PAD)
+    draw(painter)
+    painter.end()
+
+    cost = pixel_w * pixel_h * 4
+    _GLASS_CACHE[full_key] = (pixmap, cost)
+    _GLASS_CACHE_BYTES += cost
+    while (len(_GLASS_CACHE) > _GLASS_CACHE_LIMIT
+           or _GLASS_CACHE_BYTES > _GLASS_CACHE_BUDGET) and len(_GLASS_CACHE) > 1:
+        _, (_, stale_cost) = _GLASS_CACHE.popitem(last=False)
+        _GLASS_CACHE_BYTES -= stale_cost
+    return pixmap
+
+
+def _painter_dpr(painter):
+    device = painter.device()
+    return float(device.devicePixelRatioF()) if device is not None else 1.0
+
+
+def _glass_placement(x, y, dpr):
+    """Pick a whole-device-pixel blit origin and the matching paint offset.
+
+    Blitting a pixmap at a fractional device pixel resamples it and shifts
+    antialiased rims by a channel or two on every repaint. The origin is
+    therefore snapped to device pixels, and the sub-pixel remainder is baked
+    into the cached art so the result still lands exactly on ``x, y``.
+    """
+    device_x = math.floor((x - _GLASS_PAD) * dpr)
+    device_y = math.floor((y - _GLASS_PAD) * dpr)
+    origin = QPointF(device_x / dpr, device_y / dpr)
+    extra = QPointF((x - _GLASS_PAD) - origin.x(), (y - _GLASS_PAD) - origin.y())
+    return origin, extra
+
+
+def _path_key(shape):
+    """Hashable signature of a QPainterPath (all callers use rounded rects)."""
+    rect = shape.boundingRect()
+    elements = tuple(
+        (e.type.value, round(e.x, 3), round(e.y, 3))
+        for e in (shape.elementAt(i) for i in range(shape.elementCount()))
+    )
+    return (round(rect.x(), 3), round(rect.y(), 3),
+            round(rect.width(), 3), round(rect.height(), 3), elements)
+
+
+def paint_dock_glass(p, shape, subtle=False):
+    """Blit the pre-rendered glass for *shape* into the active painter.
+
+    Same signature and result as the original gradient-painting helper, but
+    the tint/sheen/rim are cached: only dynamic overlays are painted per frame.
+    """
+    rect = shape.boundingRect()
+    dpr = _painter_dpr(p)
+    origin, extra = _glass_placement(rect.left(), rect.top(), dpr)
+
+    def draw(q):
+        # Draw the shape at its own coordinates; the painter translation puts
+        # its top-left at ``extra`` inside the pixmap (plus the shared pad), so
+        # the whole-device-pixel blit still lands exactly on ``rect.topLeft()``.
+        q.translate(extra.x() - rect.left(), extra.y() - rect.top())
+        _paint_dock_glass_uncached(q, shape, subtle, rect)
+
+    pixmap = _cached_glass(
+        ('dock', subtle, _path_key(shape), round(extra.x(), 4), round(extra.y(), 4)),
+        rect.width() + 2 * _GLASS_PAD, rect.height() + 2 * _GLASS_PAD, dpr, draw)
+    p.drawPixmap(origin, pixmap)
+
+
+def _paint_dock_glass_uncached(p, shape, subtle=False, rect=None):
+    """Paint the glass gradients directly (used once per cache miss)."""
+    c = ColorThemeManager.instance().colors
+    rect = rect if rect is not None else shape.boundingRect()
+    tint = QColor(c.bg_secondary)
+    tint.setAlpha(225 if subtle else 195)
+    p.fillPath(shape, tint)
+    sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    sheen.setColorAt(0, QColor(255, 255, 255, 24 if subtle else 42))
+    sheen.setColorAt(.38, QColor(255, 255, 255, 9))
+    sheen.setColorAt(.65, QColor(255, 255, 255, 2))
+    sheen.setColorAt(1, QColor(255, 255, 255, 8 if subtle else 18))
+    p.fillPath(shape, sheen)
+    rim = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    rim.setColorAt(0, QColor(255, 255, 255, 78 if subtle else 140))
+    rim.setColorAt(.35, QColor(255, 255, 255, 30))
+    rim.setColorAt(.7, QColor(255, 255, 255, 12))
+    rim.setColorAt(1, QColor(255, 255, 255, 38 if subtle else 80))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(rim, 1))
+    p.drawPath(shape)
+
+
 class GlassPanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -59,47 +235,47 @@ class GlassPanel(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        c = ColorThemeManager.instance().colors
-        if not self._frost.isNull():
+        frosted = not self._frost.isNull()
+        if frosted:
             clip = QPainterPath()
             clip.addRoundedRect(rect,24,24)
             p.save()
             p.setClipPath(clip)
             p.drawPixmap(self.rect(),self._frost)
             p.restore()
-        fill = QColor(c.bg_secondary)
-        fill.setAlpha(218 if not self._frost.isNull() else 238)
-        p.setBrush(fill)
-        edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        edge.setColorAt(0, QColor(255, 255, 255, 95))
-        edge.setColorAt(.48, QColor(255, 255, 255, 16))
-        edge.setColorAt(1, QColor(255, 255, 255, 42))
-        p.setPen(QPen(edge, 1))
-        p.drawRoundedRect(rect, 24, 24)
-        p.setPen(QPen(QColor(255, 255, 255, 10), 1))
-        p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), 21, 21)
+        # The fill and edge gradients do not depend on interaction state, so
+        # they come from the cache. Only the frosted snapshot above is live.
+        size = self.size()
+        dpr = _painter_dpr(p)
+        origin, extra = _glass_placement(.5, .5, dpr)
+
+        def draw(q):
+            art = QRectF(0, 0, size.width(), size.height()).adjusted(.5, .5, -.5, -.5)
+            q.translate(extra.x() - .5, extra.y() - .5)
+            _paint_panel_art(q, art, frosted)
+
+        pixmap = _cached_glass(
+            ('panel', size.width(), size.height(), frosted,
+             round(extra.x(), 4), round(extra.y(), 4)),
+            size.width() + 2 * _GLASS_PAD, size.height() + 2 * _GLASS_PAD,
+            dpr, draw)
+        p.drawPixmap(origin, pixmap)
 
 
-def paint_dock_glass(p,shape,subtle=False):
-    c=ColorThemeManager.instance().colors
-    rect=shape.boundingRect()
-    tint=QColor(c.bg_secondary)
-    tint.setAlpha(225 if subtle else 195)
-    p.fillPath(shape,tint)
-    sheen=QLinearGradient(rect.topLeft(),rect.bottomLeft())
-    sheen.setColorAt(0,QColor(255,255,255,24 if subtle else 42))
-    sheen.setColorAt(.38,QColor(255,255,255,9))
-    sheen.setColorAt(.65,QColor(255,255,255,2))
-    sheen.setColorAt(1,QColor(255,255,255,8 if subtle else 18))
-    p.fillPath(shape,sheen)
-    rim=QLinearGradient(rect.topLeft(),rect.bottomRight())
-    rim.setColorAt(0,QColor(255,255,255,78 if subtle else 140))
-    rim.setColorAt(.35,QColor(255,255,255,30))
-    rim.setColorAt(.7,QColor(255,255,255,12))
-    rim.setColorAt(1,QColor(255,255,255,38 if subtle else 80))
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(rim,1))
-    p.drawPath(shape)
+def _paint_panel_art(p, rect, frosted=False):
+    """Paint a GlassPanel's static fill/edge gradients directly (cache miss)."""
+    c = ColorThemeManager.instance().colors
+    fill = QColor(c.bg_secondary)
+    fill.setAlpha(218 if frosted else 238)
+    p.setBrush(fill)
+    edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    edge.setColorAt(0, QColor(255, 255, 255, 95))
+    edge.setColorAt(.48, QColor(255, 255, 255, 16))
+    edge.setColorAt(1, QColor(255, 255, 255, 42))
+    p.setPen(QPen(edge, 1))
+    p.drawRoundedRect(rect, 24, 24)
+    p.setPen(QPen(QColor(255, 255, 255, 10), 1))
+    p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), 21, 21)
 
 
 class LiquidSwitch(BaseSwitch):
@@ -301,11 +477,17 @@ class LiquidButton(QPushButton):
         inset=3-2*amount
         r=QRectF(self.rect()).adjusted(inset,inset,-inset,-inset)
         selected=self.isChecked() or bool(self.property('selected'))
+        accent_fill=bool(self.property('accentFill'))
         fill=QColor(c.accent) if selected else QColor(255,255,255)
         dock=bool(self.property("dockItem"))
         fill.setAlpha(min(100, round(45 if selected else (0 if dock else 7)+16*amount)))
         if dock and not self.property('menuItem') and selected:
             fill=QColor(255,255,255,24)
+        if accent_fill:
+            # A filled primary shortcut: the accent reaches the rounded edge
+            # instead of sitting on the glass as a translucent wash.
+            fill=QColor(c.accent)
+            fill.setAlpha(255)
         if self.property('solidSurface'):
             fill=QColor(c.bg_secondary)
             fill.setAlpha(255)
@@ -360,7 +542,7 @@ class LiquidButton(QPushButton):
             left=max(38,size+21)
             p.setClipRect(QRectF(left,0,max(0,min(self.width()-left-5,self.width()-collapsed)),self.height()))
             p.setFont(self.font())
-            p.setPen(QColor(c.text_primary))
+            p.setPen(QColor(c.text_inverse if self.property('accentFill') else c.text_primary))
             p.drawText(QRectF(left,0,max(0,self.width()-left-5),self.height()),Qt.AlignLeft|Qt.AlignVCenter,self.text())
         elif self.property('iconOnly'):
             size=self.iconSize()
@@ -947,6 +1129,10 @@ class LiquidCard(GlassPanel):
         if getattr(self, '_scroll_hover_deferred', False):
             self._scroll_hover_deferred = False
             self.shift(1.0)
+        if _simple_glass():
+            # Static highlights: keep hover, but never animate or repaint for
+            # pointer movement. The existing reflection path stays below.
+            return super().mouseMoveEvent(event)
         target=QPointF(max(0,min(1,event.position().x()/max(1,self.width()))),
                        max(0,min(1,event.position().y()/max(1,self.height()))))
         if not hasattr(self,'_pointer_motion'):
@@ -962,6 +1148,10 @@ class LiquidCard(GlassPanel):
         super().mouseMoveEvent(event)
 
     def _move_reflection(self,value):
+        if _simple_glass():
+            # An animation already in flight when the mode was switched must
+            # not move the highlight afterwards.
+            return
         self._glass_pointer=value
         artwork=getattr(self,'_home_artwork_motion',None)
         if artwork is not None:
@@ -995,13 +1185,17 @@ class LiquidCard(GlassPanel):
             rect=QRectF(self.rect()).adjusted(2,2,-2,-2)
             shape=QPainterPath()
             shape.addRoundedRect(rect,22,22)
+            if _simple_glass():
+                _baked_card(p, shape, rect, subtle=False, hover=self.hover,
+                            home_card=bool(self.property('liquidHomeCard')))
+                return
             paint_dock_glass(p,shape)
             pointer=QPointF(self._glass_pointer.x()*self.width(),self._glass_pointer.y()*self.height())
             hover=max(0,min(1,self.hover))
             radius=min(220,max(100,self.width()*.9))
             reflection=QRadialGradient(pointer,radius)
             reflection.setColorAt(0,QColor(255,255,255,round(60*hover)))
-            accent=QColor(ColorThemeManager.instance().colors.accent)
+            accent=_highlight_tint(ColorThemeManager.instance().colors.accent)
             accent.setAlpha(round(24*hover))
             reflection.setColorAt(.45,accent)
             reflection.setColorAt(1,QColor(255,255,255,0))
@@ -1030,6 +1224,10 @@ class LiquidCard(GlassPanel):
         rect=QRectF(self.rect()).adjusted(.5,.5,-.5,-.5)
         shape=QPainterPath()
         shape.addRoundedRect(rect,16,16)
+        if _simple_glass():
+            _baked_card(p, shape, rect, subtle=True, hover=self.hover,
+                        home_card=False)
+            return
         paint_dock_glass(p,shape,subtle=True)
         hover=max(0,min(1,self.hover))
         if hover:
@@ -1038,7 +1236,7 @@ class LiquidCard(GlassPanel):
             radius=min(220,max(100,self.width()*.9))
             reflection=QRadialGradient(pointer,radius)
             reflection.setColorAt(0,QColor(255,255,255,round(44*hover)))
-            accent=QColor(c.accent)
+            accent=_highlight_tint(c.accent)
             accent.setAlpha(round(20*hover))
             reflection.setColorAt(.45,accent)
             reflection.setColorAt(1,QColor(255,255,255,0))
@@ -1049,6 +1247,64 @@ class LiquidCard(GlassPanel):
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(rim,1.2))
             p.drawPath(shape)
+
+
+def refresh_card_highlights():
+    """Repaint existing cards after the Simple Glass mode changes."""
+    app = QApplication.instance()
+    if app is None:
+        return
+    for widget in app.allWidgets():
+        if isinstance(widget, LiquidCard):
+            widget._glass_pointer = QPointF(.5, .5)
+            widget.update()
+
+
+def _baked_card(p, shape, rect, *, subtle, hover, home_card):
+    """Blit the entire static card, including the centred highlight and rim.
+
+    Simple Glass has no pointer-dependent state: every card of the same size,
+    palette and DPR is pixel-identical. Baking the glass, highlights, rim and
+    home-card inset into one pixmap makes a paint event a single ``drawPixmap``.
+    The animated path below is unchanged.
+    """
+    dpr = _painter_dpr(p)
+    origin, extra = _glass_placement(rect.left(), rect.top(), dpr)
+
+    def draw(q):
+        q.translate(extra.x() - rect.left(), extra.y() - rect.top())
+        _paint_dock_glass_uncached(q, shape, subtle=subtle, rect=rect)
+        c = ColorThemeManager.instance().colors
+        pointer = QPointF(rect.center())
+        radius = min(220, max(100, rect.width() * .9))
+        reflection = QRadialGradient(pointer, radius)
+        reflection.setColorAt(0, QColor(255, 255, 255, round(60 * hover)))
+        accent = _highlight_tint(c.accent)
+        accent.setAlpha(round(24 * hover))
+        reflection.setColorAt(.45, accent)
+        reflection.setColorAt(1, QColor(255, 255, 255, 0))
+        q.fillPath(shape, reflection)
+        rim = QRadialGradient(pointer, radius)
+        rim.setColorAt(0, QColor(255, 255, 255, round(160 * hover)))
+        rim.setColorAt(1, QColor(255, 255, 255, 0))
+        q.setBrush(Qt.NoBrush)
+        q.setPen(QPen(rim, 1.2))
+        q.drawPath(shape)
+        if home_card:
+            inset = rect.adjusted(3, 3, -3, -3)
+            edge = QLinearGradient(inset.topLeft(), inset.bottomRight())
+            edge.setColorAt(0, QColor(255, 255, 255, 38))
+            edge.setColorAt(.4, QColor(255, 255, 255, 0))
+            edge.setColorAt(1, QColor(255, 255, 255, 14))
+            q.setPen(QPen(edge, 1))
+            q.drawRoundedRect(inset, 19, 19)
+
+    intensity = round(max(0, min(1, hover)) * 100)
+    pixmap = _cached_glass(
+        ('baked_card', subtle, _path_key(shape), intensity, home_card,
+         round(extra.x(), 4), round(extra.y(), 4)),
+        rect.width() + 2 * _GLASS_PAD, rect.height() + 2 * _GLASS_PAD, dpr, draw)
+    p.drawPixmap(origin, pixmap)
 
 
 class FavoriteButton(QPushButton):
