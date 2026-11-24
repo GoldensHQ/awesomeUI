@@ -36,6 +36,7 @@ from src.gui.ios.feature_icons import FEATURE_ICONS
 from src.gui.theme import ColorThemeManager, theme_icon, theme_pixmap
 
 from .controls import (
+    BackdropBlur,
     GlassPanel,
     LiquidBrand,
     LiquidButton,
@@ -63,6 +64,9 @@ MIME='application/x-goldennugget-dock'
 # of the dock's translucent glass.
 SETTINGS_ICON_PX = 28
 SETTINGS_MIN_EXTENT = 50
+# Backdrop downscale; blitting it back up is the blur (same trick the window's
+# title strip uses, so the dock frosts like it does).
+BLUR_FACTOR = 8
 
 
 class DockDropSurface(QWidget):
@@ -106,6 +110,10 @@ class LiquidDock(GlassPanel):
         self._drag_drop_position=None
         self._drag_committed=False
         self.window=window
+        # Frosted backdrop of the page content flowing under the dock: the
+        # dock is a window child painted over the page stack, exactly like the
+        # title strip, so it blurs the same way.
+        self._blur=BackdropBlur(self,BLUR_FACTOR)
         self._drop_surface=DockDropSurface(self)
         from .dock_hint import DockHint
         self.hover_hint=DockHint(window)
@@ -199,7 +207,10 @@ class LiquidDock(GlassPanel):
         p.setRenderHint(QPainter.Antialiasing)
         shape=QPainterPath()
         shape.addRoundedRect(QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),24,24)
-        paint_dock_glass(p,shape,subtle=True)
+        # Blur first, glass tint over it: the tint is translucent when a
+        # backdrop exists, so the page reads through the dock.
+        frosted=self._blur.paint(p,shape)
+        paint_dock_glass(p,shape,subtle=True,frosted=frosted)
         color=QColor(ColorThemeManager.instance().colors.text_secondary)
         color.setAlpha(28)
         p.setPen(QPen(color,1))
@@ -218,6 +229,33 @@ class LiquidDock(GlassPanel):
                 x=button.x()-2
                 p.drawLine(x,16,x,self.height()-16)
         p.end()
+
+    # ---- frosted backdrop ------------------------------------------------
+
+    def blur_zone(self):
+        """The dock's rect in window coordinates (what the chrome watches)."""
+        return self._blur.zone()
+
+    def invalidate_backdrop(self):
+        """Mark the backdrop stale: something under the dock repainted."""
+        self._blur.invalidate()
+
+    def _bind_chrome(self):
+        """Register with the window chrome so page repaints refresh the blur."""
+        self._blur.bind()
+
+    def moveEvent(self,event):
+        self._blur.geometry_changed()
+        super().moveEvent(event)
+
+    def resizeEvent(self,event):
+        self._blur.geometry_changed()
+        super().resizeEvent(event)
+
+    def showEvent(self,event):
+        self._bind_chrome()
+        self._blur.geometry_changed()
+        super().showEvent(event)
 
     def make_button(self,text,parent=None,key=''):
         button=LiquidButton(text,parent,key=key)
@@ -395,6 +433,7 @@ class LiquidDock(GlassPanel):
         if watched is self.window and kind in (QEvent.Resize,QEvent.Show):
             self._drop_surface.setGeometry(self.window.rect())
             self.hover_hint.dismiss(immediate=True)
+            self._bind_chrome()
             self.position()
         if watched is self.window and kind in (QEvent.WindowDeactivate,QEvent.Hide):
             self.hover_hint.dismiss(immediate=True)

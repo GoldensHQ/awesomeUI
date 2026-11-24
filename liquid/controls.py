@@ -1,10 +1,13 @@
 import math
+import time
 from collections import OrderedDict
 
 from PySide6.QtCore import (
     QEasingCurve,
     QMimeData,
+    QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSize,
     Qt,
@@ -39,7 +42,6 @@ from src.gui.theme import ColorThemeManager
 
 from .motion import animate
 
-
 # Card highlight tint ------------------------------------------------------
 #
 # The specular glow keeps the accent's hue but not its raw brightness: light
@@ -48,6 +50,13 @@ from .motion import animate
 # weight of the shipped blue accent; darker custom accents are left as-is.
 _HIGHLIGHT_LUMA_WEIGHTS = (0.2126, 0.7152, 0.0722)
 _HIGHLIGHT_MAX_LUMA = 110
+
+
+#: The floating dock sits ~68px above the bottom of the window. Pages run
+#: underneath it now (so its frosted backdrop has real content to blur), so a
+#: scrollable page keeps this much bottom padding: the last row must still be
+#: fully reachable above the dock once the page is scrolled to the end.
+PAGE_BOTTOM_INSET = 108
 
 
 def _highlight_tint(color):
@@ -143,6 +152,128 @@ def _painter_dpr(painter):
     return float(device.devicePixelRatioF()) if device is not None else 1.0
 
 
+def blurred_backdrop(source, rect, factor=8):
+    """A blurred read of *source* over *rect*, in *source*'s own coordinates.
+
+    The grab is scaled down and the painter later scales it back up; that
+    resample IS the blur, so there is no ``QGraphicsBlurEffect`` and no
+    offscreen effect pass per frame. The window's title strip and the floating
+    dock both frost the content flowing underneath them this way, which is why
+    the caller grabs the page alone (never a widget that paints the surface
+    itself, or the backdrop feeds back into its own paint). ``None`` when
+    there is nothing to grab.
+    """
+    if source is None or rect is None or rect.isEmpty():
+        return None
+    grab = source.grab(rect)
+    if grab.isNull():
+        return None
+    small = grab.toImage().scaled(
+        max(1, rect.width() // factor),
+        max(1, rect.height() // factor),
+        Qt.IgnoreAspectRatio,
+        Qt.SmoothTransformation,
+    )
+    return None if small.isNull() else small
+
+
+class BackdropBlur:
+    """The blurred read of the page content flowing under a floating surface.
+
+    A floating glass surface (the dock, the device pill) is a child of the
+    window, painted above the page stack, so grabbing the central widget sees
+    the page alone — never the surface, whose own paint would otherwise feed
+    back into its backdrop. The window chrome invalidates the read whenever
+    something under the surface repaints: the surface it is registered for
+    exposes ``blur_zone()`` and ``invalidate_backdrop()``, which delegate here.
+    """
+
+    def __init__(self, surface, factor=8):
+        self.surface = surface
+        self.factor = factor
+        self.image = None
+        self.target = QRect()
+        self._dirty = True
+        self._painting = False
+        self._mute = 0.0
+        self._chrome = None
+
+    # ---- staleness -------------------------------------------------------
+
+    def invalidate(self):
+        """Mark the read stale: something under the surface repainted."""
+        if self._painting or time.monotonic() < self._mute:
+            return
+        self._dirty = True
+        self._mute = time.monotonic() + 0.03
+        self.surface.update()
+
+    def geometry_changed(self):
+        self._dirty = True
+
+    def zone(self):
+        """The surface's rect in window coordinates (what the chrome watches)."""
+        surface = self.surface
+        window = surface.parentWidget()
+        origin = (window.mapFromGlobal(surface.mapToGlobal(QPoint(0, 0)))
+                  if window is not None else QPoint(0, 0))
+        return QRect(origin, surface.size())
+
+    def bind(self):
+        """Register with the window chrome so page repaints refresh the read."""
+        chrome = getattr(self.surface.parentWidget(), 'window_chrome', None)
+        if chrome is None or chrome is self._chrome:
+            return
+        register = getattr(chrome, 'register_blurred_overlay', None)
+        if callable(register):
+            register(self.surface)
+            self._chrome = chrome
+
+    # ---- painting --------------------------------------------------------
+
+    def paint(self, painter, shape):
+        """Paint the blurred backdrop clipped to *shape*; False when absent."""
+        if self._dirty:
+            # The grab below re-renders page content, whose paints reach the
+            # chrome's overlay watch and would ask for another rebuild: the
+            # read is muted while it grabs (same rule as the title strip).
+            self._painting = True
+            try:
+                self._rebuild()
+            finally:
+                self._painting = False
+                self._mute = time.monotonic() + 0.03
+        if self.image is None:
+            return False
+        painter.save()
+        painter.setClipPath(shape)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(self.target, self.image)
+        painter.restore()
+        return True
+
+    def _rebuild(self):
+        surface = self.surface
+        self._dirty = False
+        self.image = None
+        self.target = QRect()
+        window = surface.parentWidget()
+        central = getattr(window, 'centralWidget', None)
+        shell = central() if callable(central) else None
+        if shell is None or not shell.isVisible() \
+                or surface.width() < 8 or surface.height() < 4:
+            return
+        origin = shell.mapFromGlobal(surface.mapToGlobal(QPoint(0, 0)))
+        grab_rect = QRect(origin, surface.size()).intersected(shell.rect())
+        if grab_rect.isEmpty():
+            return
+        image = blurred_backdrop(shell, grab_rect, self.factor)
+        if image is None:
+            return
+        self.image = image
+        self.target = grab_rect.translated(-origin.x(), -origin.y())
+
+
 def _glass_placement(x, y, dpr):
     """Pick a whole-device-pixel blit origin and the matching paint offset.
 
@@ -169,11 +300,13 @@ def _path_key(shape):
             round(rect.width(), 3), round(rect.height(), 3), elements)
 
 
-def paint_dock_glass(p, shape, subtle=False):
+def paint_dock_glass(p, shape, subtle=False, frosted=False):
     """Blit the pre-rendered glass for *shape* into the active painter.
 
     Same signature and result as the original gradient-painting helper, but
     the tint/sheen/rim are cached: only dynamic overlays are painted per frame.
+    *frosted* lightens the tint so a blurred backdrop painted underneath shows
+    through (the floating dock over live page content).
     """
     rect = shape.boundingRect()
     dpr = _painter_dpr(p)
@@ -184,20 +317,27 @@ def paint_dock_glass(p, shape, subtle=False):
         # its top-left at ``extra`` inside the pixmap (plus the shared pad), so
         # the whole-device-pixel blit still lands exactly on ``rect.topLeft()``.
         q.translate(extra.x() - rect.left(), extra.y() - rect.top())
-        _paint_dock_glass_uncached(q, shape, subtle, rect)
+        _paint_dock_glass_uncached(q, shape, subtle, rect, frosted)
 
     pixmap = _cached_glass(
-        ('dock', subtle, _path_key(shape), round(extra.x(), 4), round(extra.y(), 4)),
+        ('dock', subtle, frosted, _path_key(shape),
+         round(extra.x(), 4), round(extra.y(), 4)),
         rect.width() + 2 * _GLASS_PAD, rect.height() + 2 * _GLASS_PAD, dpr, draw)
     p.drawPixmap(origin, pixmap)
 
 
-def _paint_dock_glass_uncached(p, shape, subtle=False, rect=None):
+def _paint_dock_glass_uncached(p, shape, subtle=False, rect=None, frosted=False):
     """Paint the glass gradients directly (used once per cache miss)."""
     c = ColorThemeManager.instance().colors
     rect = rect if rect is not None else shape.boundingRect()
     tint = QColor(c.bg_secondary)
-    tint.setAlpha(225 if subtle else 195)
+    if frosted:
+        # Translucent enough for the blurred backdrop to read through, while
+        # the dock's labels stay legible (the title strip tints at 0.62, a
+        # surface that carries buttons cannot go that low).
+        tint.setAlpha(190)
+    else:
+        tint.setAlpha(225 if subtle else 195)
     p.fillPath(shape, tint)
     sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())
     sheen.setColorAt(0, QColor(255, 255, 255, 24 if subtle else 42))

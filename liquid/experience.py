@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.gui.notifications import notify
+from src.gui.theme import ColorThemeManager
+
 from .controls import (
     GlassPanel,
     LiquidButton,
@@ -20,11 +23,8 @@ from .controls import (
     paint_dock_glass,
 )
 from .motion import animate
-from .reveal import DevicePeek, PageReveal
-from src.gui.notifications import notify
-from src.gui.theme import ColorThemeManager
-
 from .panels import DeviceDrawer, RestoreDrawer
+from .reveal import DevicePeek, PageReveal
 
 _DEVICE_NAMES: dict | None = None
 
@@ -243,7 +243,11 @@ class LiquidExperience(QObject):
         left=82 if dock.edge=='left'else 10
         right=82 if dock.edge=='right'else 10
         top=78 if dock.edge=='top'else 6
-        bottom=76 if dock.edge=='bottom'else 20
+        # Pages run to the window edge under the dock: its frosted backdrop
+        # needs real content to blur (exactly like the top title strip). Each
+        # scrollable page reserves ``PAGE_BOTTOM_INSET`` at the end of its own
+        # content instead, so the last row still clears the dock at full scroll.
+        bottom=0 if dock.edge=='bottom'else 20
         self.window.body_row.setContentsMargins(left,top,right,bottom)
         dock.position()
 
