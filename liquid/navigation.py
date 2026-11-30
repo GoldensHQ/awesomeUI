@@ -132,8 +132,9 @@ class LiquidNavBar(GlassPanel):
 
     def __init__(self,title='',parent=None,on_back=None):
         super().__init__(parent)
-        ColorThemeManager.instance().theme_changed.connect(self.update)
+        ColorThemeManager.instance().theme_changed.connect(self._retheme)
         self._category_buttons=[]
+        self._right_buttons=[]
         self._right_btn=None
         self._controls_inset=0
         self._trailing_inset=CONTROLS_TRAILING_INSET
@@ -262,6 +263,9 @@ class LiquidNavBar(GlassPanel):
 
     def _retheme(self):
         # Colours are read live in paintEvent; a repaint is all that is needed.
+        for button in self._right_buttons:
+            if button.property('danger'):
+                self._style_danger(button)
         self.update()
 
     def set_title(self,title):
@@ -316,15 +320,39 @@ class LiquidNavBar(GlassPanel):
                 return True
         return super().eventFilter(target,event)
 
-    def set_right_action(self,text,callback):
+    def set_right_actions(self,actions):
+        """Build the header's right-hand buttons, left to right.
+
+        ``actions`` holds ``(text, callback)`` pairs. A pair may carry a third
+        element, ``'danger'``, which paints it in the palette's error colour so
+        a destructive action sitting beside a primary one reads as destructive
+        (Reset PosterBoard next to "+ Add Tendies").
+        """
         self.clear_right_action()
-        self._right_btn=LiquidButton(text)
-        self._right_btn.clicked.connect(callback)
-        self._right_layout.addWidget(self._right_btn)
+        for entry in actions:
+            text,callback=entry[0],entry[1]
+            button=LiquidButton(text)
+            if len(entry)>2 and entry[2]=='danger':
+                button.setProperty('danger',True)
+                self._style_danger(button)
+            button.clicked.connect(callback)
+            self._right_layout.addWidget(button)
+            self._right_buttons.append(button)
+        self._right_btn=self._right_buttons[-1] if self._right_buttons else None
+
+    def set_right_action(self,text,callback):
+        self.set_right_actions([(text,callback)])
 
     def clear_right_action(self):
-        if self._right_btn:
-            self._right_layout.removeWidget(self._right_btn)
-            self._right_btn.hide()
-            self._right_btn.deleteLater()
-            self._right_btn=None
+        for button in self._right_buttons:
+            self._right_layout.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self._right_buttons=[]
+        self._right_btn=None
+
+    def _style_danger(self,button):
+        color=ColorThemeManager.instance().colors.error
+        button.setStyleSheet(
+            f"QPushButton#liquidButton {{ background:transparent; border:none; "
+            f"padding:10px 14px; font-weight:600; color:{color}; }}")

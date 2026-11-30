@@ -1120,23 +1120,25 @@ class LiquidActionButton(LiquidButton):
                 return
             self.paint_home_action()
             return
-        from PySide6.QtGui import QFont, QRadialGradient
+        from PySide6.QtGui import QFont
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setOpacity(1 if self.isEnabled() else .4)
         r=QRectF(self.rect()).adjusted(1,1,-1,-1)
-        base=QColor('#9d3447') if self.danger else QColor(ColorThemeManager.instance().colors.accent)
-        fill=QLinearGradient(r.topLeft(),r.bottomRight())
-        fill.setColorAt(0,base.darker(145))
-        fill.setColorAt(.55,base.darker(110))
-        fill.setColorAt(1,base.darker(165))
+        colors=ColorThemeManager.instance().colors
+        base=QColor(colors.error) if self.danger else QColor(colors.accent)
+        hover=0 if not self.isEnabled() else max(0.0,min(1.0,self.hover))
+        # Flat fill: one solid color per state, no gradient or pointer highlight.
+        fill=QColor(base)
+        if self.isDown():
+            fill=fill.darker(118)
+        elif hover:
+            lift=.10*hover
+            fill=QColor(round(fill.red()+(255-fill.red())*lift),
+                        round(fill.green()+(255-fill.green())*lift),
+                        round(fill.blue()+(255-fill.blue())*lift))
         p.setPen(Qt.NoPen)
         p.setBrush(fill)
-        p.drawRoundedRect(r,17,17)
-        light=QRadialGradient(QPointF(r.left()+self.pointer.x()*r.width(),r.top()),max(90,r.width()*.42))
-        light.setColorAt(0,QColor(255,255,255,round(12+25*self.hover)))
-        light.setColorAt(1,QColor(255,255,255,0))
-        p.setBrush(light)
         p.drawRoundedRect(r,17,17)
         p.setPen(QColor('#faf8ff'))
         p.setFont(QFont('Inter Variable',12,QFont.DemiBold))
