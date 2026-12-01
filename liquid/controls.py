@@ -1080,7 +1080,10 @@ class LiquidActionButton(LiquidButton):
         p.setPen(QPen(edge,1.2))
         p.drawPath(shape)
         p.setPen(QColor(c.text_primary))
-        p.setFont(QFont('Inter Variable',12,QFont.DemiBold))
+        font=QFont('Inter Variable')
+        font.setPixelSize(15)
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
         from PySide6.QtGui import QFontMetricsF
 
         from src.gui.theme import theme_pixmap
@@ -1139,14 +1142,17 @@ class LiquidActionButton(LiquidButton):
                         round(fill.blue()+(255-fill.blue())*lift))
         p.setPen(Qt.NoPen)
         p.setBrush(fill)
-        p.drawRoundedRect(r,17,17)
+        p.drawRoundedRect(r,14,14)
         p.setPen(QColor('#faf8ff'))
-        p.setFont(QFont('Inter Variable',12,QFont.DemiBold))
+        font=QFont('Inter Variable')
+        font.setPixelSize(15)
+        font.setWeight(QFont.DemiBold)
+        p.setFont(font)
         p.drawText(r.adjusted(12,0,-12,0),Qt.AlignCenter,self.text().replace('&',''))
         if self.hasFocus():
             p.setPen(QPen(QColor(255,255,255,95),1))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r.adjusted(4,4,-4,-4),13,13)
+            p.drawRoundedRect(r.adjusted(4,4,-4,-4),11,11)
 
 
 class LiquidDangerButton(LiquidActionButton):
