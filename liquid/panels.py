@@ -476,7 +476,7 @@ class RestoreDrawer(GlassPanel):
                 return
         else:
             self._readiness_attempts=0
-        from .readiness import DeviceReadiness
+        from src.gui.device_readiness import DeviceReadiness
         worker=DeviceReadiness(uid)
         self._readiness_worker=worker
         worker.result.connect(self.accept_readiness)
