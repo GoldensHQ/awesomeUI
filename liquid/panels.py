@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 from src.gui.notifications import notify
 from src.gui.theme import ColorThemeManager
 
-from .controls import GlassCheckBox, GlassPanel, LiquidButton
+from .qml_glass_checkbox import GlassCheckBox
+from .controls import GlassPanel, LiquidButton
 from .placement import panel_rect
 
 

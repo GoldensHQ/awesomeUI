@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from awesomeui.liquid.controls import GlassCheckBox, GlassPanel, LiquidButton
+from .qml_glass_checkbox import GlassCheckBox
+from awesomeui.liquid.controls import GlassPanel, LiquidButton
 from .placement import reveal_sheet, sheet_rect
 from src.gui.ios.feature_icons import FEATURE_ICONS
 from src.gui.theme import ColorThemeManager, theme_icon, theme_pixmap

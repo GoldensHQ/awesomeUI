@@ -112,17 +112,17 @@ class SelectionCard(QWidget):
         from src.gui.theme import ColorThemeManager
         colors=ColorThemeManager.instance().colors
         checked=self.switch.isChecked()
-        state=(checked,colors.text_primary,colors.text_secondary)
+        color = colors.success if checked else colors.text_secondary
+        state=(checked, color)
         if getattr(label,'_selection_style_state',None)==state:
             return
         label._selection_style_state=state
         if hasattr(label, 'set_selection_state'):
             label.set_selection_state('Enabled' if checked else 'Disabled',
-                                      colors.text_primary if checked else colors.text_secondary)
+                                      color)
             return
         label.setText('Enabled' if checked else 'Disabled')
-        label.setStyleSheet('background:transparent;border:none;color:'+(
-            colors.text_primary if checked else colors.text_secondary)+';')
+        label.setStyleSheet('background:transparent;border:none;color:'+color+';')
 
     def eventFilter(self, target, event):
         kind = event.type()
@@ -184,7 +184,10 @@ class SelectionCard(QWidget):
             painter.drawPath(shape)
         if self.selected:
             painter.fillPath(shape,QColor(255,255,255,5))
-        painter.setPen(QPen(QColor(245,247,250,95) if self.selected else QColor(180,187,198,30), 1))
+        from src.gui.theme import ColorThemeManager
+        _colors = ColorThemeManager.instance().colors
+        border_color = QColor(_colors.accent) if self.selected else QColor(180, 187, 198, 30)
+        painter.setPen(QPen(border_color, 1))
         painter.drawPath(shape)
         if self.progress < 1:
             fade=1-self.progress
