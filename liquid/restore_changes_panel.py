@@ -61,8 +61,9 @@ class RestoreSectionCard(QPushButton):
         bounds=QRectF(self.rect()).adjusted(1,1,-1,-1)
         path=QPainterPath()
         path.addRoundedRect(bounds,8,8)
-        p.fillPath(path,QColor(colors.bg_tertiary if self.isChecked() or self.underMouse() else colors.bg_secondary))
-        p.setPen(QPen(QColor(245,247,250,110 if self.isChecked() else 32),1))
+        p.fillPath(path,QColor(colors.bg_tertiary if self.isChecked() else colors.bg_secondary))
+        border_color = QColor(colors.accent) if self.isChecked() else QColor(245,247,250,32 if not self.underMouse() else 110)
+        p.setPen(QPen(border_color,1))
         p.drawPath(path)
         if self.progress<1:
             half=bounds.width()/2

@@ -29,12 +29,20 @@ class GlassCheckBox(QQuickWidget):
         self._checked = False
 
         self.setResizeMode(QQuickWidget.SizeViewToRootObject)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        # Keep the widget opaque: a translucent QQuickWidget inside a glass
+        # panel renders as fully transparent on several platforms. The clear
+        # color is filled with the theme's secondary surface so the checkbox
+        # stays visible while blending with the panel.
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setStyleSheet("background: transparent;")
         try:
-            self.setClearColor(QColor(0, 0, 0, 0))
+            from src.gui.theme import ColorThemeManager
+            self.setClearColor(QColor(ColorThemeManager.instance().colors.bg_secondary))
         except Exception:
-            pass
+            try:
+                self.setClearColor(QColor("#1C1C1E"))
+            except Exception:
+                pass
 
         self.setMinimumHeight(32)
         self.setCursor(Qt.PointingHandCursor)
