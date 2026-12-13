@@ -100,8 +100,9 @@ class DevicePeek(QWidget):
         from src.gui.window_chrome import DRAG_STRIP_HEIGHT
 
         button=self.window.liquid.device_button
-        x=max(12,min(button.x()-20,self.window.width()-192))
-        preview=QRect(x,button.y()-268,180,278)
+        x=button.x()+(button.width()-180)//2
+        x=max(12,min(x,self.window.width()-192))
+        preview=QRect(x,button.y()-275,180,278)
         if preview.top()<DRAG_STRIP_HEIGHT+6:
             preview.moveTop(button.geometry().bottom()+4)
         self.setGeometry(preview)
@@ -122,7 +123,10 @@ class DevicePeek(QWidget):
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        hole=QRectF(10,self.height()-23,self.width()-20,20)
+        button=getattr(getattr(self.window,'liquid',None),'device_button',None)
+        hole_width=button.width() if button is not None else self.width()-20
+        hole_x=(self.width()-hole_width)/2
+        hole=QRectF(hole_x,self.height()-23,hole_width,20)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0,0,0,170))
         p.drawEllipse(hole)
@@ -137,4 +141,6 @@ class DevicePeek(QWidget):
         lip.setColorAt(0,QColor(255,255,255,8))
         lip.setColorAt(1,QColor(255,255,255,60))
         p.setBrush(lip)
-        p.drawRoundedRect(QRectF(12,self.height()-14,self.width()-24,7),4,4)
+        lip_width=max(4,hole_width-4)
+        lip_x=hole_x+2
+        p.drawRoundedRect(QRectF(lip_x,self.height()-14,lip_width,7),4,4)

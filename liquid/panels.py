@@ -1,4 +1,4 @@
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -216,12 +216,23 @@ class DeviceDrawer(GlassPanel):
         height=430 if self.window.device_manager.data_singleton.current_device is not None else 350
         return QSize(min(420,self.window.width()-32),min(height,self.window.height()-110))
 
+    def _panel_rect(self):
+        size=self.panel_size()
+        anchor=self.window.liquid.device_button
+        rect=panel_rect(self.window,anchor,size,'bottom')
+        origin_right=anchor.mapTo(self.window,QPoint(0,0)).x()+anchor.width()
+        x=origin_right-rect.width()
+        bounds=self.window.rect().adjusted(12,12,-12,-12)
+        x=max(bounds.left(),min(x,bounds.right()-rect.width()+1))
+        rect.setX(x)
+        return rect
+
     def open(self):
         if self.isVisible():
             return
         self.window.bottom_navigation.popup.hide()
         self.window.liquid.peek.dismiss()
-        self.setGeometry(panel_rect(self.window,self.window.liquid.device_button,self.panel_size(),'bottom'))
+        self.setGeometry(self._panel_rect())
         self.clearMask()
         self.show()
         self.raise_()
@@ -229,7 +240,7 @@ class DeviceDrawer(GlassPanel):
 
     def reposition(self):
         self.clearMask()
-        self.setGeometry(panel_rect(self.window,self.window.liquid.device_button,self.panel_size(),'bottom'))
+        self.setGeometry(self._panel_rect())
 
     def refresh(self):
         dm=self.window.device_manager
