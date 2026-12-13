@@ -60,8 +60,8 @@ DEFAULT = ['tweaks','daemons','status','presets']
 MAX_DOCK_ITEMS = 5
 MIME='application/x-goldennugget-dock'
 # The gear is the one shortcut to the whole settings page, so it sits larger
-# than the dock's feature icons and is painted as a solid accent pill instead
-# of the dock's translucent glass.
+# than the dock's feature icons and is painted like the other dock buttons
+# (translucent glass) instead of a solid accent pill.
 SETTINGS_ICON_PX = 28
 SETTINGS_MIN_EXTENT = 50
 # Backdrop downscale; blitting it back up is the blur (same trick the window's
@@ -171,7 +171,6 @@ class LiquidDock(GlassPanel):
         self.more.clicked.connect(self.open_more)
         self.settings_button=self.make_button('Settings',parent=self)
         self.settings_button.setProperty('dockReveal',0.0)
-        self.settings_button.setProperty('accentFill',True)
         self.settings_button.setProperty('dockCollapsedWidth',SETTINGS_MIN_EXTENT)
         self.settings_button.setIconSize(QSize(SETTINGS_ICON_PX,SETTINGS_ICON_PX))
         self.settings_button.setIcon(self.settings_icon())
