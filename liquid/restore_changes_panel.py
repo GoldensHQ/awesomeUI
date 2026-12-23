@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -157,7 +158,9 @@ class RestoreChangesPanel(GlassPanel):
         self.rows.setAlignment(Qt.AlignTop)
         self.rows.setColumnStretch(0,1)
         self.rows.setColumnStretch(1,1)
-        self.scroll.setMinimumHeight(118)
+        self.scroll.setMinimumHeight(64)
+        self.scroll.setSizePolicy(
+            QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
         self.scroll.setWidget(self.body)
         layout.addWidget(self.scroll)
         self.summary = QLabel('No sections selected')
@@ -235,8 +238,10 @@ class RestoreChangesPanel(GlassPanel):
             self.rows.addWidget(switch, index//2, index%2)
         row_count=(len(pages)+1)//2
         self._selector_height=row_count*48+max(0,row_count-1)*4+4
-        available=max(80,self.window.height()-360)
-        self.scroll.setMinimumHeight(min(self._selector_height,available))
+        # The row grid may crop when the window leaves less room than the
+        # sheet wants (it scrolls internally), so its minimum stays small and
+        # the layout never has to overlap the summary/warning below it.
+        self.scroll.setMinimumHeight(min(self._selector_height, 64))
         self.scroll.setMaximumHeight(self._selector_height)
         self._update_selection()
 
@@ -283,9 +288,11 @@ class RestoreChangesPanel(GlassPanel):
         self.window.liquid.restore.hide()
         self._populate()
         y = anchor.mapTo(self.window, QPoint()).y()
-        required = self.panel_size().height()+20
+        from src.gui.window_chrome import DRAG_STRIP_HEIGHT
+        required = self.panel_size().height() + 8 + DRAG_STRIP_HEIGHT + 6
         if y < required:
             self.window.ios_home.scroll_by(-(required-y))
+            anchor.sync_geometry()
         reveal_sheet(self, self.window, anchor, self.panel_size(), duration=300)
 
     def showEvent(self, event):

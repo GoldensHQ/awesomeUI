@@ -1,4 +1,4 @@
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -215,13 +215,7 @@ class DeviceDrawer(GlassPanel):
     def _panel_rect(self):
         size=self.panel_size()
         anchor=self.window.liquid.device_button
-        rect=panel_rect(self.window,anchor,size,'bottom')
-        origin_right=anchor.mapTo(self.window,QPoint(0,0)).x()+anchor.width()
-        x=origin_right-rect.width()
-        bounds=self.window.rect().adjusted(12,12,-12,-12)
-        x=max(bounds.left(),min(x,bounds.right()-rect.width()+1))
-        rect.setX(x)
-        return rect
+        return panel_rect(self.window,anchor,size,'bottom')
 
     def open(self):
         if self.isVisible():
