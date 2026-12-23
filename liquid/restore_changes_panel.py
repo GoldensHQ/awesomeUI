@@ -19,12 +19,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .qml_glass_checkbox import GlassCheckBox
 from awesomeui.liquid.controls import GlassPanel, LiquidButton
-from .placement import reveal_sheet, sheet_rect
 from src.gui.ios.feature_icons import FEATURE_ICONS
 from src.gui.theme import ColorThemeManager, theme_icon, theme_pixmap
 from src.utils.pages import Page, get_resettable_pages
+
+from .placement import reveal_sheet, sheet_rect
+from .qml_glass_checkbox import GlassCheckBox
 
 
 class RestoreSectionCard(QPushButton):
@@ -284,8 +285,7 @@ class RestoreChangesPanel(GlassPanel):
         y = anchor.mapTo(self.window, QPoint()).y()
         required = self.panel_size().height()+20
         if y < required:
-            bar = self.window.ios_home._scroll.verticalScrollBar()
-            bar.setValue(max(0, bar.value()-(required-y)))
+            self.window.ios_home.scroll_by(-(required-y))
         reveal_sheet(self, self.window, anchor, self.panel_size(), duration=300)
 
     def showEvent(self, event):

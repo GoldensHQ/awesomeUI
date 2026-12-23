@@ -1,4 +1,12 @@
-from PySide6.QtCore import QEasingCurve, QObject, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QObject,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QGraphicsEffect, QWidget
 
@@ -71,7 +79,9 @@ class DevicePeek(QWidget):
         self.hide()
 
     def refresh_preview(self,*args):
-        self.snapshot=self.window.ios_home._device_preview.grab()
+        preview=self.window.ios_home._device_preview
+        self.snapshot=(preview.snapshot() if hasattr(preview,'snapshot')
+                       else preview.grab())
         self.update()
 
     def peek(self,hold=False):

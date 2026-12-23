@@ -1,4 +1,4 @@
-from PySide6.QtCore import QPointF, QRect, QPoint, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (
 from src.gui.notifications import notify
 from src.gui.theme import ColorThemeManager
 
-from .qml_glass_checkbox import GlassCheckBox
 from .controls import GlassPanel, LiquidButton
 from .placement import panel_rect
+from .qml_glass_checkbox import GlassCheckBox
 
 
 class PhoneRender(GlassPanel):
@@ -141,26 +141,22 @@ class DeviceDrawer(GlassPanel):
         connected=QVBoxLayout(self.connected)
         connected.setContentsMargins(0,0,0,0)
         connected.setSpacing(16)
-        home=window.ios_home
-        home.device_combo.setMinimumWidth(0)
-        connected.addWidget(home.device_combo)
         summary=QHBoxLayout()
         summary.setSpacing(18)
-        summary.addWidget(home._device_preview,0,Qt.AlignTop)
         info=QVBoxLayout()
         info.setAlignment(Qt.AlignVCenter)
         info.setSpacing(8)
         self.device_name=QLabel()
         self.device_name.setWordWrap(True)
         info.addWidget(self.device_name)
-        home.device_software.setWordWrap(True)
-        info.addWidget(home.device_software)
+        self.device_software=QLabel()
+        self.device_software.setWordWrap(True)
+        info.addWidget(self.device_software)
         self.connection=QLabel()
         self.connection.setWordWrap(True)
         info.addWidget(self.connection)
         summary.addLayout(info,1)
         connected.addLayout(summary)
-        connected.addWidget(home.device_details)
         column.addWidget(self.connected)
         column.addStretch()
         self.status=QLabel()
@@ -257,7 +253,9 @@ class DeviceDrawer(GlassPanel):
         if connected:
             kind=str(getattr(dev,'connection_type','USB'))
             self.connection.setText('USB connection' if 'USB' in kind.upper() else 'Network connection')
-            self.device_name.setText(self.window.ios_home.device_combo.currentText() or 'Connected device')
+            home=self.window.ios_home
+            self.device_name.setText(home.device_name_text() or 'Connected device')
+            self.device_software.setText(home.device_software_text())
 
 
 class ReviewDevice(QWidget):
@@ -428,7 +426,7 @@ class RestoreDrawer(GlassPanel):
         image=source._image if uid and source._udid==uid else None
         self.device_render.image=image if image is not None else render_phone({},model,disconnected=not bool(uid))
         self.device_render.update()
-        name=self.window.ios_home.device_combo.currentText() if uid else 'No device connected'
+        name=self.window.ios_home.device_name_text() if uid else 'No device connected'
         self.device_name.setText(name)
 
     def selection(self):
@@ -570,19 +568,21 @@ class RestoreDrawer(GlassPanel):
         self.update_confirm()
         self.review_area.verticalScrollBar().setValue(0)
         from .placement import reveal_sheet
-        anchor=window.ios_home.apply_btn
+        anchor=getattr(window.liquid,'_apply_anchor',None)
         from PySide6.QtCore import QPoint
-        y=anchor.mapTo(window,QPoint()).y()
-        if y<330:
-            bar=window.ios_home._scroll.verticalScrollBar()
-            bar.setValue(max(0,bar.value()-(330-y)))
+        if anchor is not None:
+            anchor.sync_geometry()
+            y=anchor.mapTo(window,QPoint()).y()
+            if y<330:
+                window.ios_home.scroll_by(-(330-y))
         reveal_sheet(self,window,anchor,self.panel_size())
         self.poll_readiness(force=True)
         self.update_confirm()
 
     def panel_size(self):
-        button=self.window.ios_home.apply_btn
-        return QSize(min(button.width(),self.window.width()-32),min(540,self.window.height()-100))
+        button=getattr(self.window.liquid,'_apply_anchor',None)
+        width=button.width() if button is not None else self.window.width()-32
+        return QSize(min(width,self.window.width()-32),min(540,self.window.height()-100))
 
     def reposition(self):
         if self._progress_mode:
@@ -591,7 +591,10 @@ class RestoreDrawer(GlassPanel):
                 QSize(min(600,self.window.width()-32),min(500,self.window.height()-100)),dock.edge))
         else:
             from .placement import sheet_rect
-            self.setGeometry(sheet_rect(self.window,self.window.ios_home.apply_btn,self.panel_size()))
+            anchor=getattr(self.window.liquid,'_apply_anchor',None)
+            if anchor is not None:
+                anchor.sync_geometry()
+                self.setGeometry(sheet_rect(self.window,anchor,self.panel_size()))
 
     def activate(self):
         if (self.window.apply_in_progress or getattr(self.window,'_cache_restore_in_progress',False)

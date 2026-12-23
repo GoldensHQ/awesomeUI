@@ -53,6 +53,12 @@ def reveal_panel(panel,window,anchor,size,edge):
     animate(panel,0.0,1.0,step,duration=220,finished=panel.clearMask)
 
 
+#: Smallest strip a sheet is worth opening into. The sheet scrolls
+#: internally, so it does not need its full preferred height to be usable --
+#: it only has to open on the side nearest the button.
+MIN_SHEET_HEIGHT=120
+
+
 def sheet_rect(window,anchor,size):
     from src.gui.window_chrome import DRAG_STRIP_HEIGHT
 
@@ -61,7 +67,10 @@ def sheet_rect(window,anchor,size):
     top=DRAG_STRIP_HEIGHT+6
     above=max(0,origin.top()-8-top)
     below=max(0,window.height()-origin.bottom()-20)
-    place_below=above<size.height() and below>above
+    # Open above the button whenever the strip above it can host a usable
+    # sheet -- the button is the anchor, not the bottom edge of the window.
+    # Only fall below when the button sits too close to the top.
+    place_below=above<MIN_SHEET_HEIGHT and below>above
     height=min(size.height(),below if place_below else above)
     x=max(12,min(origin.center().x()-width//2,window.width()-width-12))
     y=origin.bottom()+8 if place_below else origin.top()-height-8
@@ -76,7 +85,14 @@ def reveal_sheet(panel,window,anchor,size,*,duration=540,extend_from_button=Fals
     getattr(panel,'_liquid_animations',set()).clear()
     panel.hide()
     panel.clearMask()
-    panel.setGeometry(sheet_rect(window,anchor,size))
+    rect=sheet_rect(window,anchor,size)
+    panel.setGeometry(rect)
+    origin=QRect(anchor.mapTo(window,QPoint(0,0)),anchor.size())
+    # Reveal away from the button: a sheet placed below it unfolds downwards
+    # from its top edge, one placed above it grows upwards from its bottom
+    # edge. Masking from the bottom unconditionally made every sheet look
+    # like it popped up from the bottom of the window.
+    from_top=rect.center().y()>=origin.center().y()
     panel.show()
     panel.raise_()
     def step(value):
@@ -85,7 +101,10 @@ def reveal_sheet(panel,window,anchor,size,*,duration=540,extend_from_button=Fals
         # is a scroll area + device render), which made the buttons feel laggy.
         # A mask only limits the paint region, so each frame costs a sliver.
         amount=max(1,round(panel.height()*float(value)))
-        panel.setMask(QRegion(0,panel.height()-amount,panel.width(),amount))
+        if from_top:
+            panel.setMask(QRegion(0,0,panel.width(),amount))
+        else:
+            panel.setMask(QRegion(0,panel.height()-amount,panel.width(),amount))
         panel._flow=float(value)
         panel.update()
     step(0)
